@@ -1,7 +1,21 @@
-import { render, screen, within } from '@testing-library/react';
+import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { Conversation } from '@/lib/chat';
+import type { HistoryStore } from '@/lib/history';
+import type { VoiceClient, VoiceEvent } from '@/lib/voice';
 import { ChatView } from './ChatView';
+
+/** 保存先の代わり（メモリに持つ） */
+function memoryHistory(initial: Conversation[] = []) {
+  let saved = initial;
+  const store: HistoryStore = {
+    load: () => saved,
+    save: (list) => {
+      saved = list.filter((c) => c.messages.length > 0);
+    },
+  };
+  return { store, saved: () => saved };
+}
 
 /** 返答を外から決められる送信関数 */
 function deferredSender() {
@@ -17,12 +31,35 @@ function deferredSender() {
   return { send, resolve: (r: string) => resolve(r), reject: (e: Error) => reject(e) };
 }
 
-const setup = (sendMessage: (c: Conversation) => Promise<string>) => {
+/** イベントを外から流せる音声クライアント */
+function fakeVoice() {
+  let listener: (e: VoiceEvent) => void = () => {};
+  const client: VoiceClient = {
+    start: vi.fn(() => Promise.resolve()),
+    stop: vi.fn(() => Promise.resolve()),
+    onEvent: (fn) => {
+      listener = fn;
+      return () => {
+        listener = () => {};
+      };
+    },
+  };
+  return { client, emit: (e: VoiceEvent) => act(() => listener(e)) };
+}
+
+const setup = (
+  sendMessage: (c: Conversation) => Promise<string>,
+  history: HistoryStore = memoryHistory().store,
+  idPrefix = 'id',
+  voice: VoiceClient = fakeVoice().client,
+) => {
   let n = 0;
-  render(
+  return render(
     <ChatView
       sendMessage={sendMessage}
-      newId={() => `id${++n}`}
+      history={history}
+      voice={voice}
+      newId={() => `${idPrefix}${++n}`}
       now={() => new Date('2026-11-10T08:41:00')}
     />,
   );
@@ -154,5 +191,132 @@ describe('ChatView', () => {
     for (const text of ['1 つ目', 'はい', '2 つ目', 'どうぞ']) {
       expect(within(log).getByText(text)).toBeInTheDocument();
     }
+  });
+
+  it('返答を受け取ると、会話が保存される', async () => {
+    const h = memoryHistory();
+    setup(vi.fn().mockResolvedValue('了解です'), h.store);
+    await userEvent.type(box(), '買い物リストを作って{Enter}');
+    await within(latest()).findByText('了解です');
+
+    expect(h.saved()).toHaveLength(1);
+    expect(h.saved()[0]?.messages.map((m) => m.content)).toEqual([
+      '買い物リストを作って',
+      '了解です',
+    ]);
+  });
+
+  it('開き直すと、保存した会話が右の列に出て、押すと中身が見える', async () => {
+    const h = memoryHistory();
+    const first = setup(vi.fn().mockResolvedValue('了解です'), h.store);
+    await userEvent.type(box(), '買い物リストを作って{Enter}');
+    await within(latest()).findByText('了解です');
+    first.unmount();
+
+    // 開き直した画面では別の ID が振られる（本番は crypto.randomUUID）
+    setup(vi.fn(), h.store, 'next');
+    expect(within(latest()).getByText('何をしましょうか？')).toBeInTheDocument();
+    const item = await within(history()).findByRole('button', { name: /買い物リストを作って/ });
+    await userEvent.click(item);
+    expect(within(latest()).getByText('了解です')).toBeInTheDocument();
+  });
+
+  it('開いた直後は、保存済みの会話を空で上書きしない', () => {
+    const h = memoryHistory();
+    h.store.save([
+      {
+        id: 'old',
+        title: '前の会話',
+        updatedAt: '2026-12-01T10:00:00.000Z',
+        messages: [
+          { id: 'm', role: 'user', content: '前の会話', createdAt: '2026-12-01T10:00:00.000Z' },
+        ],
+      },
+    ]);
+    setup(vi.fn(), h.store);
+    expect(h.saved().map((c) => c.id)).toEqual(['old']);
+  });
+
+  it('開いた直後に、保存済みの会話を一度も消さない（途中でタブを閉じても残る）', () => {
+    const old: Conversation = {
+      id: 'old',
+      title: '前の会話',
+      updatedAt: '2026-12-01T10:00:00.000Z',
+      messages: [
+        { id: 'm', role: 'user', content: '前の会話', createdAt: '2026-12-01T10:00:00.000Z' },
+      ],
+    };
+    const h = memoryHistory([old]);
+    const save = vi.spyOn(h.store, 'save');
+    setup(vi.fn(), h.store);
+    for (const [list] of save.mock.calls) {
+      expect(list.map((c) => c.id)).toContain('old');
+    }
+  });
+
+  describe('声で話す', () => {
+    const mic = (name: '録音を開始' | '録音を停止') => screen.getByRole('button', { name });
+
+    it('マイクを押すと聞いている状態になり、もう一度押すと止まる', async () => {
+      const v = fakeVoice();
+      setup(vi.fn(), undefined, 'id', v.client);
+      await userEvent.click(mic('録音を開始'));
+
+      expect(v.client.start).toHaveBeenCalledWith('voice:id1');
+      expect(screen.getByText('LISTENING')).toBeInTheDocument();
+      await userEvent.click(mic('録音を停止'));
+      expect(v.client.stop).toHaveBeenCalled();
+    });
+
+    it('文字起こしと返答が会話に入り、読み上げ中は話している状態になる', async () => {
+      const v = fakeVoice();
+      const send = vi.fn();
+      const h = memoryHistory();
+      setup(send, h.store, 'id', v.client);
+      await userEvent.click(mic('録音を開始'));
+
+      v.emit({ type: 'transcript', text: '今日の', final: false });
+      expect(box()).toHaveValue('今日の');
+      v.emit({ type: 'transcript', text: '今日の予定は？', final: true });
+      expect(within(latest()).getByText('今日の予定は？')).toBeInTheDocument();
+      expect(box()).toHaveValue('');
+      expect(screen.getByText('THINKING')).toBeInTheDocument();
+
+      v.emit({ type: 'reply', text: '10 時から会議です' });
+      expect(within(latest()).getByText('10 時から会議です')).toBeInTheDocument();
+      v.emit({ type: 'speaking', state: 'start' });
+      expect(screen.getByText('SPEAKING')).toBeInTheDocument();
+      v.emit({ type: 'speaking', state: 'end' });
+      expect(screen.getByText('STANDBY')).toBeInTheDocument();
+
+      // 声の会話は音声サービスが OpenClaw に送るので、画面からは送らない
+      expect(send).not.toHaveBeenCalled();
+      expect(h.saved()[0]?.messages.map((m) => m.content)).toEqual([
+        '今日の予定は？',
+        '10 時から会議です',
+      ]);
+    });
+
+    it('音声のエラーは日本語で知らせる', async () => {
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      const v = fakeVoice();
+      setup(vi.fn(), undefined, 'id', v.client);
+      await userEvent.click(mic('録音を開始'));
+      v.emit({ type: 'error', message: 'STT が落ちました' });
+
+      expect(screen.getByRole('alert')).toHaveTextContent('声をうまく聞き取れませんでした');
+      expect(mic('録音を開始')).toBeInTheDocument();
+    });
+
+    it('マイクが使えない（許可されない）ときも日本語で知らせる', async () => {
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      const v = fakeVoice();
+      v.client.start = vi.fn(() => Promise.reject(new Error('NotAllowedError')));
+      setup(vi.fn(), undefined, 'id', v.client);
+      await userEvent.click(mic('録音を開始'));
+
+      expect(await screen.findByRole('alert')).toHaveTextContent('マイクを使えませんでした');
+      expect(mic('録音を開始')).toBeInTheDocument();
+    });
   });
 });

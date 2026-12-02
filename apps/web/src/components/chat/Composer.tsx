@@ -8,10 +8,14 @@ type Props = {
   onSend: (text: string) => void;
   /** 返答を待っている間は送れない */
   busy: boolean;
+  /** 録音中か */
+  recording: boolean;
+  /** マイクボタンを押したとき（録音の開始・停止の切り替え） */
+  onMic: () => void;
 };
 
-/** 下の中央の入力欄。Enter で送信、Shift+Enter で改行。マイクは WEB-4-2 で使えるようにする */
-export function Composer({ value, onChange, onSend, busy }: Props) {
+/** 下の中央の入力欄。Enter で送信、Shift+Enter で改行。右のマイクボタンで声で話す */
+export function Composer({ value, onChange, onSend, busy, recording, onMic }: Props) {
   const text = value.trim();
   const canSend = text !== '' && !busy;
 
@@ -64,10 +68,16 @@ export function Composer({ value, onChange, onSend, busy }: Props) {
       </div>
       <button
         type="button"
-        aria-label="録音を開始（第4回で使えるようになります）"
-        title="第4回で使えるようになります"
-        disabled
-        className="flex size-16 shrink-0 items-center justify-center rounded-full border border-sky-400/60 bg-sky-400/10 text-sky-100 shadow-[0_0_24px_rgba(56,189,248,0.3)] disabled:cursor-not-allowed disabled:opacity-50"
+        aria-label={recording ? '録音を停止' : '録音を開始'}
+        aria-pressed={recording}
+        title={recording ? '押すと話し終わります' : '押して話しかける'}
+        onClick={onMic}
+        disabled={busy && !recording}
+        className={`flex size-16 shrink-0 items-center justify-center rounded-full border text-sky-100 disabled:cursor-not-allowed disabled:opacity-50 ${
+          recording
+            ? 'animate-pulse border-sky-200 bg-sky-400/30 shadow-[0_0_36px_rgba(56,189,248,0.7)]'
+            : 'border-sky-400/60 bg-sky-400/10 shadow-[0_0_24px_rgba(56,189,248,0.3)] hover:bg-sky-400/20'
+        }`}
       >
         <svg
           aria-hidden="true"
