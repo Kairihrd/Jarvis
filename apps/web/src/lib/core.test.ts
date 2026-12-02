@@ -74,6 +74,11 @@ describe('displacement', () => {
     expect(maxSwing('speaking')).toBeGreaterThan(0.05);
     expect(maxSwing('thinking')).toBeLessThan(maxSwing('speaking'));
   });
+
+  it('聞いている間は、待機中より大きく、話している間より小さく揺れる', () => {
+    expect(maxSwing('listening')).toBeGreaterThan(maxSwing('idle'));
+    expect(maxSwing('listening')).toBeLessThan(maxSwing('speaking'));
+  });
 });
 
 describe('MODE_LABELS', () => {
@@ -81,6 +86,7 @@ describe('MODE_LABELS', () => {
     expect(MODE_LABELS.thinking).toEqual({ en: 'THINKING', ja: '考えています' });
     expect(MODE_LABELS.speaking.en).toBe('SPEAKING');
     expect(MODE_LABELS.idle.en).toBe('STANDBY');
+    expect(MODE_LABELS.listening).toEqual({ en: 'LISTENING', ja: '聞いています' });
   });
 });
 
@@ -137,7 +143,12 @@ const sum = (w: Record<CoreMode, number>) => w.idle + w.thinking + w.speaking;
 
 describe('stepMotion（状態の切り替わりを滑らかにする）', () => {
   it('最初はその状態だけの動き', () => {
-    expect(initialMotion('speaking').weights).toEqual({ idle: 0, thinking: 0, speaking: 1 });
+    expect(initialMotion('speaking').weights).toEqual({
+      idle: 0,
+      listening: 0,
+      thinking: 0,
+      speaking: 1,
+    });
   });
 
   it('切り替えた直後は、前の動きと次の動きが混ざる（急に変わらない）', () => {

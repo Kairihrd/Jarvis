@@ -4,11 +4,12 @@
  * 設計: docs/design/chat-screen.md「案 2」
  */
 
-/** コアの状態。listening（聞いている）は WEB-4-3 で足す */
-export type CoreMode = 'idle' | 'thinking' | 'speaking';
+/** コアの状態 */
+export type CoreMode = 'idle' | 'listening' | 'thinking' | 'speaking';
 
 export const MODE_LABELS: Record<CoreMode, { en: string; ja: string }> = {
   idle: { en: 'STANDBY', ja: '待機中' },
+  listening: { en: 'LISTENING', ja: '聞いています' },
   thinking: { en: 'THINKING', ja: '考えています' },
   speaking: { en: 'SPEAKING', ja: '話しています' },
 };
@@ -51,6 +52,9 @@ export function displacement(mode: CoreMode, t: number, p: CorePoint): number {
         0.07 * Math.sin(t * 7 + p.y * 5) * (0.6 + 0.4 * Math.sin(t * 2.3)) +
         0.02 * Math.sin(t * 13 + p.seed * 40)
       );
+    case 'listening':
+      // ゆっくり呼吸するようにふくらむ（耳を傾けている感じ）
+      return 1 + 0.03 * Math.sin(t * 2.5) + 0.01 * Math.sin(t * 6 + p.seed * 30);
     case 'thinking':
       return 1 + 0.015 * Math.sin(t * 9 + p.seed * 50);
     default:
@@ -58,17 +62,32 @@ export function displacement(mode: CoreMode, t: number, p: CorePoint): number {
   }
 }
 
-const MODES: CoreMode[] = ['idle', 'thinking', 'speaking'];
+const MODES: CoreMode[] = ['idle', 'listening', 'thinking', 'speaking'];
 /** 状態ごとの回転の速さ（ラジアン/秒）。周りの輪の速さ */
-const SPEED: Record<CoreMode, number> = { idle: 0.12, thinking: 0.9, speaking: 0.32 };
-const ORBIT_SPEED: Record<CoreMode, number> = { idle: 0.3, thinking: 1.6, speaking: 0.5 };
+const SPEED: Record<CoreMode, number> = {
+  idle: 0.12,
+  listening: 0.2,
+  thinking: 0.9,
+  speaking: 0.32,
+};
+const ORBIT_SPEED: Record<CoreMode, number> = {
+  idle: 0.3,
+  listening: 0.4,
+  thinking: 1.6,
+  speaking: 0.5,
+};
 /** 考えている間は少しだけ縮む（集中している感じ） */
-const SCALE: Record<CoreMode, number> = { idle: 1, thinking: 0.96, speaking: 1 };
+const SCALE: Record<CoreMode, number> = { idle: 1, listening: 1.03, thinking: 0.96, speaking: 1 };
 /**
  * 次の状態に移りきるまでの速さ（時定数・秒）。
  * 考え始めはすばやく、話し始めはやや穏やかに、待機に戻るときはゆっくり落ち着く
  */
-const EASE_SEC: Record<CoreMode, number> = { idle: 0.6, thinking: 0.25, speaking: 0.45 };
+const EASE_SEC: Record<CoreMode, number> = {
+  idle: 0.6,
+  listening: 0.3,
+  thinking: 0.25,
+  speaking: 0.45,
+};
 /** タブを離れていた後などに、1 コマで進める時間の上限（秒） */
 const MAX_STEP_SEC = 0.1;
 
@@ -81,7 +100,7 @@ export type CoreMotion = {
 
 export function initialMotion(mode: CoreMode): CoreMotion {
   return {
-    weights: { idle: 0, thinking: 0, speaking: 0, [mode]: 1 },
+    weights: { idle: 0, listening: 0, thinking: 0, speaking: 0, [mode]: 1 },
     angle: 0,
     orbitAngle: 0,
   };

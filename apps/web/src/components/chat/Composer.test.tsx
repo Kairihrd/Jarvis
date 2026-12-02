@@ -3,9 +3,25 @@ import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { Composer } from './Composer';
 
-function Harness({ onSend, busy = false }: { onSend: (text: string) => void; busy?: boolean }) {
+type HarnessProps = {
+  onSend: (text: string) => void;
+  busy?: boolean;
+  recording?: boolean;
+  onMic?: () => void;
+};
+
+function Harness({ onSend, busy = false, recording = false, onMic = () => {} }: HarnessProps) {
   const [value, setValue] = useState('');
-  return <Composer value={value} onChange={setValue} onSend={onSend} busy={busy} />;
+  return (
+    <Composer
+      value={value}
+      onChange={setValue}
+      onSend={onSend}
+      busy={busy}
+      recording={recording}
+      onMic={onMic}
+    />
+  );
 }
 
 const box = () => screen.getByRole('textbox', { name: 'メッセージ' });
@@ -60,8 +76,25 @@ describe('Composer', () => {
     expect(onSend).not.toHaveBeenCalled();
   });
 
-  it('マイクボタンはあるが、第4回までは押せない', () => {
-    render(<Harness onSend={vi.fn()} />);
-    expect(screen.getByRole('button', { name: /録音を開始/ })).toBeDisabled();
+  it('マイクボタンを押すと onMic が呼ばれる', async () => {
+    const onMic = vi.fn();
+    render(<Harness onSend={vi.fn()} onMic={onMic} />);
+    const mic = screen.getByRole('button', { name: '録音を開始' });
+    expect(mic).toHaveAttribute('aria-pressed', 'false');
+    await userEvent.click(mic);
+    expect(onMic).toHaveBeenCalledTimes(1);
+  });
+
+  it('録音中は「録音を停止」になり、押された状態で表示する', () => {
+    render(<Harness onSend={vi.fn()} recording />);
+    expect(screen.getByRole('button', { name: '録音を停止' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+  });
+
+  it('返答を待つ間はマイクも押せない', () => {
+    render(<Harness onSend={vi.fn()} busy />);
+    expect(screen.getByRole('button', { name: '録音を開始' })).toBeDisabled();
   });
 });
